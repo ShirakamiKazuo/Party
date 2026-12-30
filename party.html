@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Raid Party Sorter</title>
+<meta name="claude:search" content="A drag-and-drop board for sorting names into raid parties. Add names with an NSTG level from DL1 to DL18, rename parties, and import or export a file. Saves in the browser.">
+<style>
+:root{--bg:#e7ecea;--box:#fff;--ink:#17302b;--line:#b9c6c2;--tag:#ffd95a;--tagink:#2b2300;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111c1a;--box:#1b2a27;--ink:#e3eeea;--line:#39504a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111c1a;--box:#1b2a27;--ink:#e3eeea;--line:#39504a;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:20px}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px}
+h1{font-size:1.5rem;margin:0 auto 0 0}
+button,input,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;background:var(--box);padding:7px 11px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;align-items:start}
+section{background:var(--box);border:2px solid var(--line);border-radius:10px;padding:10px}
+section.pool{border-style:dashed}
+section.over{border-color:var(--ink)}
+.top{display:flex;gap:6px;margin-bottom:8px}
+.top input{flex:1;min-width:0;font-weight:700;border-color:transparent;padding:4px 6px}
+.list{min-height:60px;display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start}
+.name{display:flex;align-items:center;background:var(--tag);color:var(--tagink);border-radius:5px;cursor:grab;user-select:none;max-width:100%}
+.grip{touch-action:none;padding:6px 8px;opacity:.6}
+.name span.t{padding:6px 0;overflow-wrap:anywhere}
+.name button{background:none;border:0;color:inherit;padding:6px 9px}
+.ghost{position:fixed;pointer-events:none;z-index:20;box-shadow:0 6px 16px #0005}
+#add{margin-bottom:14px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+#new{flex:1;min-width:200px;resize:vertical}
+h1{font-weight:600;letter-spacing:-.01em}
+button{transition:border-color .15s}
+button:hover{border-color:var(--ink)}
+#addNames,#addBox{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+section{border-width:1px;padding:12px}
+.top{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:10px;align-items:center}
+.top input{font-weight:600;background:transparent}
+.top button{font-size:.8rem;padding:4px 8px;background:transparent}
+.list{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+.name{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.name:hover{border-color:var(--ink)}
+.name span.t{flex:1;min-width:0}
+select{appearance:none;-webkit-appearance:none;font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:6px;cursor:pointer;padding:7px 30px 7px 11px;background-color:var(--box);background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-repeat:no-repeat;background-size:5px 5px;background-position:right 15px center,right 10px center}
+select:hover{border-color:var(--ink)}
+#add label{display:flex;align-items:center;gap:6px}
+.name select{font-size:.8rem;margin-left:6px;padding:2px 24px 2px 8px;background-position:right 11px center,right 6px center}
+.name button{opacity:.55}
+.name button:hover{opacity:1}
+section.pool{grid-column:1/-1}
+.pool .list{flex-direction:row;flex-wrap:wrap}
+#msg{min-height:1.4em;margin:12px 0}
+</style>
+</head>
+<body>
+<header>
+<h1>Raid Party Sorter</h1>
+<button id="addBox">Add Raid Party</button>
+<button id="imp">Import file</button>
+<button id="exp">Export file</button>
+<input type="file" id="file" accept=".json,.txt,.csv" hidden>
+</header>
+<div id="add">
+<textarea id="new" rows="2" aria-label="New names" placeholder="Type names, one per line or separated by commas"></textarea>
+<label>NSTG <select id="dl"></select></label>
+<button id="addNames">Add names</button>
+</div>
+<main id="board"></main>
+<p id="msg" role="status"></p>
+<script>
+const KEY='name-sorter-v1';
+const $=id=>document.getElementById(id);
+const uid=()=>Math.random().toString(36).slice(2,9);
+const fresh=()=>({boxes:[{id:'pool',title:'Names',names:['Test','Test1'].map(n=>({id:uid(),text:n}))},{id:uid(),title:'Raid Party 1',names:[]},{id:uid(),title:'Raid Party 2',names:[]}]});
+const say=t=>$('msg').textContent=t;
+
+// Accepts saved data or throws, so a bad file never replaces the board
+function clean(d){
+  if(!d||!Array.isArray(d.boxes)||!d.boxes.length)throw Error();
+  return {boxes:d.boxes.map((b,i)=>({id:i?uid():'pool',title:String(b.title).replace(/^Container (\d+)$/,'Raid Party $1'),names:b.names.map(n=>({id:uid(),text:String(n.text??n),dl:n.dl>=1&&n.dl<=18?Math.floor(n.dl):1}))}))};
+}
+let state;
+try{state=clean(JSON.parse(localStorage.getItem(KEY)))}catch(e){state=fresh()}
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){say('This browser blocked saving. Export a file to keep your list.')}
+}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function change(){save();render()}
+function dlSelect(s,value){
+  for(let i=1;i<=18;i++)s.add(new Option('DL'+i,i));
+  s.value=value||1;return s;
+}
+dlSelect($('dl'),1);
+
+function render(){
+  $('board').replaceChildren(...state.boxes.map((box,i)=>{
+    const s=el('section',i?'':'pool');s.dataset.id=box.id;
+    const top=el('div','top'),title=el('input');
+    title.value=box.title;title.setAttribute('aria-label','Container name');
+    title.oninput=()=>{box.title=title.value;save()};
+    top.append(title);
+    if(i){
+      const del=el('button','','Delete');del.setAttribute('aria-label','Delete '+box.title);
+      del.onclick=()=>{state.boxes[0].names.push(...box.names);state.boxes.splice(i,1);change()};
+      top.append(del);
+    }
+    const list=el('div','list');
+    box.names.forEach(n=>{
+      const c=el('div','name'),g=el('span','grip','⠿'),x=el('button','','×');
+      x.setAttribute('aria-label','Remove '+n.text);
+      x.onclick=()=>{box.names=box.names.filter(m=>m!==n);change()};
+      c.dataset.id=n.id;
+      const lv=dlSelect(el('select'),n.dl);
+      lv.setAttribute('aria-label','NSTG level for '+n.text);
+      lv.onchange=()=>{n.dl=Number(lv.value);save()};
+      c.append(g,el('span','t',n.text),lv,x);
+      c.onpointerdown=e=>drag(e,c,n);
+      list.append(c);
+    });
+    s.append(top,list);return s;
+  }));
+}
+
+// Pointer events work with both mouse and touch
+function drag(e,chip,name){
+  if(e.button||e.target.closest('button,select'))return;
+  if(e.pointerType!=='mouse'&&!e.target.closest('.grip'))return;
+  e.preventDefault();
+  let ghost,over;
+  const r=chip.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+  const move=ev=>{
+    if(!ghost){ghost=chip.cloneNode(true);ghost.classList.add('ghost');document.body.append(ghost);chip.style.opacity=.3}
+    ghost.style.left=ev.clientX-dx+'px';ghost.style.top=ev.clientY-dy+'px';
+    if(ev.clientY<60)scrollBy(0,-12);if(ev.clientY>innerHeight-60)scrollBy(0,12);
+    over?.classList.remove('over');
+    over=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('section');
+    over?.classList.add('over');
+  };
+  const end=ev=>{
+    removeEventListener('pointermove',move);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);
+    if(!ghost)return;
+    ghost.remove();
+    if(ev.type==='pointerup'&&over){
+      const before=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('.name')?.dataset.id;
+      if(before!==name.id){
+        state.boxes.forEach(b=>b.names=b.names.filter(m=>m!==name));
+        const to=state.boxes.find(b=>b.id===over.dataset.id);
+        const at=to.names.findIndex(m=>m.id===before);
+        to.names.splice(at<0?to.names.length:at,0,name);
+      }
+    }
+    change();
+  };
+  addEventListener('pointermove',move);addEventListener('pointerup',end);addEventListener('pointercancel',end);
+}
+
+const split=t=>t.split(/[\n,]/).map(s=>s.trim()).filter(Boolean);
+const addNames=list=>state.boxes[0].names.push(...list.map(text=>({id:uid(),text,dl:Number($('dl').value)})));
+$('addNames').onclick=()=>{const l=split($('new').value);if(!l.length)return;addNames(l);$('new').value='';change()};
+$('addBox').onclick=()=>{state.boxes.push({id:uid(),title:'Raid Party '+state.boxes.length,names:[]});change()};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const f=$('file').files[0];$('file').value='';if(!f)return;
+  const text=await f.text();
+  try{
+    if(f.name.toLowerCase().endsWith('.json')){state=clean(JSON.parse(text));say('Imported. It replaced your previous board.')}
+    else{addNames(split(text));say('Names added from the file.')}
+    change();
+  }catch(e){say('That file is not a Raid Party Sorter export. Your board is unchanged.')}
+};
+
+let downloads=null;
+window.claude?.use?.('downloads').then(d=>downloads=d);
+$('exp').onclick=async()=>{
+  const data=JSON.stringify(state,null,2),filename='raid-parties.json';
+  try{
+    if(downloads)await downloads.save({filename,data});
+    else if(window.claude)say('Export is not available in this view.');
+    else{const a=el('a');a.href=URL.createObjectURL(new Blob([data]));a.download=filename;a.click()}
+  }catch(e){say('The file was not saved. Try Export again.')}
+};
+render();
+</script>
+</body>
+</html>
